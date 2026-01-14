@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>绚丽烟花模拟器</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            background-color: #000;
+            overflow: hidden;
+            font-family: 'Arial', sans-serif;
+            color: white;
+        }
+        
+        #canvasContainer {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+        
+        #fireworksCanvas {
+            display: block;
+            background-color: #000;
+        }
+        
+        .controls {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            display: flex;
+            gap: 10px;
+            z-index: 10;
+        }
+        
+        button {
+            padding: 10px 20px;
+            background-color: rgba(0, 0, 0, 0.5);
+            color: white;
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            transition: all 0.3s;
+        }
+        
+        button:hover {
+            background-color: rgba(255, 255, 255, 0.1);
+            transform: translateY(-2px);
+        }
+        
+        .instructions {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            font-size: 14px;
+            color: rgba(255, 255, 255, 0.7);
+            z-index: 10;
+        }
+        
+        .audio-info {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            font-size: 12px;
+            color: rgba(255, 255, 255, 0.5);
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+    <div id="canvasContainer">
+        <canvas id="fireworksCanvas"></canvas>
+        <div class="controls">
+            <button id="startBtn">开始</button>
+            <button id="pauseBtn">暂停</button>
+        </div>
+        <div class="instructions">点击屏幕任意位置可指定烟花生成位置</div>
+        <div class="audio-info">音量：<input type="range" id="volumeSlider" min="0" max="100" value="50"></div>
+    </div>
+
+    <script>
+        // 获取Canvas元素和上下文
+        const canvas = document.getElementById('fireworksCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // 设置Canvas尺寸为窗口大小
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        
+        // 烟花颜色配置 - 使用更美观的颜色
+        const fireworkColors = {
+            // 浅粉色 - 更柔和、更明亮
+            lightPink: {r: 255, g: 200, b: 220},
+            // 金色 - 更明亮、更闪耀
+            gold: {r: 255, g: 223, b: 0},
+            // 银色 - 更闪亮、更现代
+            silver: {r: 230, g: 230, b: 240},
+            // 粉蓝色 - 更清新、更柔和
+            powderBlue: {r: 180, g: 220, b: 240}
+        };
+        
+        // 爆炸粒子颜色配置（基于四种主色调的变体）
+        const explosionColors = [
+            // 浅粉色系变体
+            {r: 255, g: 200, b: 220},  // 主浅粉色
+            {r: 255, g: 210, b: 230},  // 更浅
+            {r: 255, g: 190, b: 210},  // 稍深
+            {r: 255, g: 180, b: 200},  // 粉红
+            {r: 255, g: 220, b: 240},  // 淡粉
+            
+            // 金色系变体
+            {r: 255, g: 223, b: 0},    // 主金色
+            {r: 255, g: 235, b: 50},   // 亮金色
+            {r: 255, g: 210, b: 0},    // 深金色
+            {r: 255, g: 200, b: 50},   // 橙金色
+            {r: 255, g: 240, b: 100},  // 浅金色
+            
+            // 银色系变体
+            {r: 230, g: 230, b: 240},  // 主银色
+            {r: 240, g: 240, b: 255},  // 亮银色
+            {r: 220, g: 220, b: 230},  // 灰银色
+            {r: 210, g: 210, b: 220},  // 深银色
+            {r: 250, g: 250, b: 255},  // 银白色
+            
+            // 粉蓝色系变体
+            {r: 180, g: 220, b: 240},  // 主粉蓝色
+            {r: 190, g: 230, b: 250},  // 亮粉蓝
+            {r: 170, g: 210, b: 230},  // 深粉蓝
+            {r: 160, g: 200, b: 220},  // 蓝绿色
+            {r: 200, g: 230, b: 250},  // 淡粉蓝
+            
+            // 一些中性色和亮色作为点缀
+            {r: 255, g: 255, b: 255},  // 白色
+            {r: 255, g: 240, b: 200},  // 淡金色
+            {r: 240, g: 240, b: 255},  // 淡紫色
+        ];
+        
+        // 物理参数
+        const gravity = 0.05;
+        const friction = 0.99;
+        const airResistance = 0.98;
+        
+        // 烟花和粒子数组
+        let fireworks = [];
+        let particles = [];
+        
+        // 动画控制
+        let animationId = null;
+        let isRunning = false;
+        
+        // 音频控制
+        let audioContext = null;
+        let volume = 0.5; // 默认音量
+        let audioEnabled = false;
+        
+        // 初始化音频
+        function initAudio() {
+            if (!audioContext) {
+                // 创建音频上下文
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                
+                // 添加用户交互后解锁音频
+                document.addEventListener('click', function unlockAudio() {
+                    if (audioContext.state === 'suspended') {
+                        audioContext.resume();
+                    }
+                    document.removeEventListener('click', unlockAudio);
+                });
+                
+                audioEnabled = true;
+            }
+        }
+        
+        // 生成爆炸声音
+        function playExplosionSound(x, y) {
+            if (!audioContext || !audioEnabled) return;
+            
+            // 根据位置调整左右声道平衡
+            const panValue = (x / canvas.width) * 2 - 1; // -1 到 1
+            
+            // 根据高度调整音高
+            const pitch = 1.0 - (y / canvas.height) * 0.3; // 越高音调越高
+            
+            // 创建爆炸声音
+            try {
+                // 创建音频节点
+                const oscillator = audioContext.createOscillator();
+                const gainNode = audioContext.createGain();
+                const panner = audioContext.createStereoPanner();
+                
+                // 设置振荡器类型和频率
+                oscillator.type = 'sawtooth';
+                oscillator.frequency.setValueAtTime(80 * pitch, audioContext.currentTime);
+                oscillator.frequency.exponentialRampToValueAtTime(20, audioContext.currentTime + 0.3);
+                
+                // 设置增益（音量）包络
+                gainNode.gain.setValueAtTime(volume, audioContext.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.5);
+                
+                // 设置声相
+                panner.pan.setValueAtTime(panValue, audioContext.currentTime);
+                
+                // 连接节点
+                oscillator.connect(gainNode);
+                gainNode.connect(panner);
+                panner.connect(audioContext.destination);
+                
+                // 播放声音
+                oscillator.start();
+                oscillator.stop(audioContext.currentTime + 0.5);
+                
+                // 添加一些噪声增加真实感
+                setTimeout(() => {
+                    if (!audioEnabled) return;
+                    
+                    const noiseOscillator = audioContext.createOscillator();
+                    const noiseGain = audioContext.createGain();
+                    const noiseFilter = audioContext.createBiquadFilter();
+                    
+                    noiseOscillator.type = 'sawtooth';
+                    noiseOscillator.frequency.setValueAtTime(300 * pitch, audioContext.currentTime);
+                    noiseOscillator.frequency.exponentialRampToValueAtTime(50, audioContext.currentTime + 0.2);
+                    
+                    noiseFilter.type = 'highpass';
+                    noiseFilter.frequency.setValueAtTime(800, audioContext.currentTime);
+                    
+                    noiseGain.gain.setValueAtTime(volume * 0.3, audioContext.currentTime);
+                    noiseGain.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.3);
+                    
+                    noiseOscillator.connect(noiseFilter);
+                    noiseFilter.connect(noiseGain);
+                    noiseGain.connect(panner);
+                    
+                    noiseOscillator.start();
+                    noiseOscillator.stop(audioContext.currentTime + 0.3);
+                }, 50);
+                
+            } catch (error) {
+                console.log("音频播放错误:", error);
+            }
+        }
+        
+        // 烟花类
+        class Firework {
+            constructor(x, y, targetX, targetY) {
+                this.x = x;
+                this.y = y;
+                this.startX = x;
+                this.startY = y;
+                this.targetX = targetX;
+                this.targetY = targetY;
+                this.distance = Math.abs(targetY - y);
+                this.traveled = 0;
+                this.speed = 5 + Math.random() * 2;
+                this.angle = Math.atan2(targetY - y, targetX - x);
+                this.vx = Math.cos(this.angle) * this.speed;
+                this.vy = Math.sin(this.angle) * this.speed;
+                this.acceleration = 1.01;
+                this.brightness = 70;
+                this.color = this.getRandomColor();
+                this.trail = [];
+                this.trailLength = 8;
+                this.exploded = false;
+                this.wobble = 0.1;
+                this.wobbleSpeed = 0.05 + Math.random() * 0.05;
+                this.wobbleAmount = 0.5;
+                this.hasPlayedSound = false; // 标记是否已播放声音
+            }
+            
+            getRandomColor() {
+                const colors = Object.values(fireworkColors);
+                const randomColor = colors[Math.floor(Math.random() * colors.length)];
+                return `rgb(${randomColor.r}, ${randomColor.g}, ${randomColor.b})`;
+            }
+            
+            update() {
+                // 应用轻微的左右摆动效果
+                this.wobble += this.wobbleSpeed;
+                const wobbleEffect = Math.sin(this.wobble) * this.wobbleAmount;
+                
+                // 更新位置，主要向上飞行，但有轻微摆动
+                this.x += this.vx + wobbleEffect;
+                this.y += this.vy;
+                this.vx *= this.acceleration;
+                this.vy *= this.acceleration;
+                
+                // 计算已行进距离
+                this.traveled = Math.abs(this.y - this.startY);
+                
+                // 记录轨迹
+                this.trail.push({x: this.x, y: this.y});
+                if (this.trail.length > this.trailLength) {
+                    this.trail.shift();
+                }
+                
+                // 检查是否到达目标位置
+                if (this.traveled >= this.distance * 0.9 || this.vy >= 0) {
+                    this.explode();
+                }
+            }
+            
+            explode() {
+                if (this.exploded) return;
+                
+                this.exploded = true;
+                
+                // 播放爆炸声音
+                if (!this.hasPlayedSound && audioEnabled) {
+                    playExplosionSound(this.x, this.y);
+                    this.hasPlayedSound = true;
+                }
+                
+                const particleCount = 100 + Math.floor(Math.random() * 60);
+                
+                for (let i = 0; i < particleCount; i++) {
+                    // 为每个粒子随机选择爆炸颜色
+                    const randomColorIndex = Math.floor(Math.random() * explosionColors.length);
+                    const explosionColor = explosionColors[randomColorIndex];
+                    const randomColor = `rgb(${explosionColor.r}, ${explosionColor.g}, ${explosionColor.b})`;
+                    
+                    // 计算爆炸角度，形成球形爆炸
+                    const angle = Math.random() * Math.PI * 2;
+                    // 爆炸后粒子速度
+                    const speed = 0.8 + Math.random() * 3;
+                    
+                    particles.push(new Particle(
+                        this.x, 
+                        this.y, 
+                        randomColor,
+                        angle,
+                        speed,
+                        true
+                    ));
+                }
+            }
+            
+            draw() {
+                // 绘制轨迹
+                ctx.strokeStyle = this.color;
+                ctx.lineWidth = 2;
+                ctx.globalAlpha = 0.6;
+                ctx.beginPath();
+                if (this.trail.length > 0) {
+                    ctx.moveTo(this.trail[0].x, this.trail[0].y);
+                    for (let i = 1; i < this.trail.length; i++) {
+                        ctx.lineTo(this.trail[i].x, this.trail[i].y);
+                    }
+                }
+                ctx.stroke();
+                
+                // 绘制烟花主体
+                ctx.globalAlpha = 1;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 2.5, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                
+                // 添加光晕效果
+                const gradient = ctx.createRadialGradient(
+                    this.x, this.y, 0,
+                    this.x, this.y, 8
+                );
+                gradient.addColorStop(0, this.color);
+                gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 8, 0, Math.PI * 2);
+                ctx.fillStyle = gradient;
+                ctx.fill();
+            }
+        }
+        
+        // 粒子类
+        class Particle {
+            constructor(x, y, color, angle, speed, isExplosion = false) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.angle = angle;
+                this.speed = speed;
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.alpha = 1;
+                this.decay = 0.008 + Math.random() * 0.01;
+                this.gravity = gravity;
+                this.friction = friction;
+                this.airResistance = airResistance;
+                this.isExplosion = isExplosion;
+                this.size = isExplosion ? 1.2 + Math.random() * 1.3 : 1;
+                this.brightness = 70;
+                this.flicker = Math.random() > 0.3;
+                this.flickerSpeed = 0.05 + Math.random() * 0.1;
+                this.flickerValue = Math.random() * Math.PI * 2;
+            }
+            
+            update() {
+                // 应用物理效果
+                this.vx *= this.friction * this.airResistance;
+                this.vy *= this.friction * this.airResistance;
+                this.vy += this.gravity;
+                
+                // 更新位置
+                this.x += this.vx;
+                this.y += this.vy;
+                
+                // 更新透明度
+                this.alpha -= this.decay;
+                
+                // 闪烁效果
+                if (this.flicker) {
+                    this.flickerValue += this.flickerSpeed;
+                    this.brightness = 70 + Math.sin(this.flickerValue) * 30;
+                }
+                
+                return this.alpha > 0;
+            }
+            
+            draw() {
+                // 设置颜色和透明度
+                const rgb = this.extractRGB(this.color);
+                
+                // 根据亮度调整颜色
+                const brightnessFactor = this.brightness / 100;
+                const r = Math.min(255, Math.floor(rgb.r * brightnessFactor));
+                const g = Math.min(255, Math.floor(rgb.g * brightnessFactor));
+                const b = Math.min(255, Math.floor(rgb.b * brightnessFactor));
+                
+                ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${this.alpha})`;
+                
+                // 绘制粒子
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // 为爆炸粒子添加光晕效果
+                if (this.isExplosion) {
+                    const gradient = ctx.createRadialGradient(
+                        this.x, this.y, 0,
+                        this.x, this.y, this.size * 3
+                    );
+                    gradient.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${this.alpha * 0.7})`);
+                    gradient.addColorStop(0.5, `rgba(${r}, ${g}, ${b}, ${this.alpha * 0.3})`);
+                    gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+                    
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, this.size * 3, 0, Math.PI * 2);
+                    ctx.fillStyle = gradient;
+                    ctx.fill();
+                }
+            }
+            
+            extractRGB(colorStr) {
+                const match = colorStr.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
+                return {
+                    r: parseInt(match[1]),
+                    g: parseInt(match[2]),
+                    b: parseInt(match[3])
+                };
+            }
+        }
+        
+        // 创建随机烟花（大部分在屏幕中央，少部分在其他地方）
+        function createRandomFirework() {
+            if (!isRunning) return;
+            
+            // 确定生成位置：80%的概率在屏幕中央，20%的概率在其他位置
+            let startX;
+            if (Math.random() < 0.8) {
+                // 屏幕中央区域（中间1/3宽度）
+                const centerWidth = canvas.width / 3;
+                startX = canvas.width / 2 - centerWidth / 2 + Math.random() * centerWidth;
+            } else {
+                // 屏幕其他位置
+                startX = Math.random() * canvas.width;
+            }
+            
+            const startY = canvas.height;
+            // 目标点基本在正上方，只有很小的水平偏移
+            const targetX = startX + (Math.random() - 0.5) * 20;
+            const targetY = canvas.height * (0.2 + Math.random() * 0.3);
+            
+            fireworks.push(new Firework(startX, startY, targetX, targetY));
+        }
+        
+        // 在指定位置创建烟花
+        function createFireworkAt(targetX, targetY) {
+            if (!isRunning) return;
+            
+            const startX = targetX + (Math.random() - 0.5) * 50;
+            const startY = canvas.height;
+            
+            fireworks.push(new Firework(startX, startY, targetX, targetY));
+        }
+        
+        // 动画循环
+        function animate() {
+            // 清除画布，使用半透明黑色创建拖尾效果
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // 更新和绘制所有烟花
+            for (let i = fireworks.length - 1; i >= 0; i--) {
+                fireworks[i].update();
+                fireworks[i].draw();
+                
+                // 移除已爆炸的烟花
+                if (fireworks[i].exploded) {
+                    fireworks.splice(i, 1);
+                }
+            }
+            
+            // 更新和绘制所有粒子
+            for (let i = particles.length - 1; i >= 0; i--) {
+                if (particles[i].update()) {
+                    particles[i].draw();
+                } else {
+                    particles.splice(i, 1);
+                }
+            }
+            
+            // 随机添加新烟花，降低生成频率
+            if (isRunning && Math.random() < 0.03) {
+                createRandomFirework();
+            }
+            
+            // 继续动画循环
+            animationId = requestAnimationFrame(animate);
+        }
+        
+        // 开始动画
+        function startAnimation() {
+            if (!isRunning) {
+                isRunning = true;
+                
+                // 初始化音频
+                initAudio();
+                
+                // 清除之前的烟花和粒子
+                fireworks = [];
+                particles = [];
+                // 启动动画循环
+                animate();
+                // 初始创建几个烟花，从屏幕中央发射
+                for (let i = 0; i < 3; i++) {
+                    setTimeout(() => {
+                        const centerWidth = canvas.width / 3;
+                        const startX = canvas.width / 2 - centerWidth / 2 + Math.random() * centerWidth;
+                        const startY = canvas.height;
+                        const targetX = startX;
+                        const targetY = canvas.height * (0.2 + Math.random() * 0.3);
+                        fireworks.push(new Firework(startX, startY, targetX, targetY));
+                    }, i * 800);
+                }
+            }
+        }
+        
+        // 暂停动画
+        function pauseAnimation() {
+            isRunning = false;
+            if (animationId) {
+                cancelAnimationFrame(animationId);
+                animationId = null;
+            }
+        }
+        
+        // 点击屏幕发射烟花
+        canvas.addEventListener('click', function(e) {
+            const rect = canvas.getBoundingClientRect();
+            const clickX = e.clientX - rect.left;
+            const clickY = e.clientY - rect.top;
+            
+            createFireworkAt(clickX, clickY);
+        });
+        
+        // 窗口大小调整
+        window.addEventListener('resize', function() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+        
+        // 音量控制
+        const volumeSlider = document.getElementById('volumeSlider');
+        volumeSlider.addEventListener('input', function() {
+            volume = this.value / 100;
+        });
+        
+        // 按钮事件
+        document.getElementById('startBtn').addEventListener('click', startAnimation);
+        document.getElementById('pauseBtn').addEventListener('click', pauseAnimation);
+    </script>
+</body>
+</html>
